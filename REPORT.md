@@ -157,8 +157,87 @@ Question: q01 - WebGL support.
 
 ## 4. Compiled wiki
 
-- Dòng `CONFLICT:` tìm được (trích nguyên văn) và kết quả kiểm tra trên trang gốc: …
-- Chi phí index wiki (`out/index_costs.json`): … lời gọi, … token vào / … token ra.
+### 4.1. Wiki Compilation Results
+
+| Metric | Smoke Test | Full Build |
+|---|---:|---:|
+| Pages | 10 | 110 |
+| Topics | 7 | 22 |
+| Near duplicates | 0 | 16 |
+| Reported conflict lines | 0 | 5 |
+| LLM calls | 17 | 22 |
+| Input tokens | 10848 | 57094 |
+| Output tokens | 4800 | 20676 |
+| LLM seconds | 76.9 | 363.4 |
+| Cost USD | 0.0095 | 0.0559 |
+
+### 4.2. Validation
+
+- CP4 unit tests: 2 passed, 18 deselected.
+- Full test suite: 13 passed, 7 failed.
+- Full corpus coverage: 110 pages.
+- 22 topic articles generated.
+- index.md generated.
+- _lint.md generated.
+
+### 4.3. Near Duplicate Detection
+
+- Method: Jaccard similarity on 5-word shingles.
+- Threshold: 0.5.
+- Duplicate pages detected: 16.
+- Canonical selection: lexicographical slug ordering.
+
+Example:
+
+graph-nexus-timeline-react-accessibility
+-> graph-nexus-timeline-js-accessibility
+
+### 4.4. Conflict Detection
+
+- Reported conflict lines: 5.
+- Unique explicitly marked conflicts: 1.
+- Topic: dependencies-security.
+- Source A: graph-nexus-timeline-js-obfuscation-requirements.
+- Source B: graph-nexus-best-practices-obfuscation-requirements.
+- Conflict subject: JavaScript source code obfuscation.
+
+### 4.5. Wiki Question Answering
+
+| Question | Observed result |
+|---|---|
+| 3D view with map mode | Cannot be used together effectively |
+| Aggregate links beta | Production use is possible, but breaking changes may occur |
+| JavaScript obfuscation | Required for Nexus Core, not required for Timeline |
+
+Retrieved wiki topics:
+
+- Test 1: 3d-view, layouts.
+- Test 2: aggregate-links, versions-upgrading.
+- Test 3: dependencies-security, frameworks, build-typescript.
+
+### 4.6. Operational Incident
+
+- Error: HTTP 402.
+- Cause: insufficient OpenRouter credits.
+- Previous available balance: -0.16 USD.
+- Credits replenished: 5.00 USD.
+- Available balance after replenishment: 4.84 USD.
+- Recovery: resumed full wiki compilation.
+- Workers: 4.
+- Existing enrichment cache was preserved.
+- Final full build: successful.
+
+### 4.7. Limitations and Analysis
+
+- TODO: Explain whether the detected obfuscation
+  conflict is a true contradiction or a
+  component-specific difference.
+- TODO: Explain why reported conflict lines differ
+  from explicitly marked conflicts.
+- TODO: Compare Compiled Wiki answers with
+  Agentic RAG answers.
+- The reported Full Build cost does not represent
+  the total cost of all previous CP4 attempts.
 
 ## 5. Knowledge graph
 
