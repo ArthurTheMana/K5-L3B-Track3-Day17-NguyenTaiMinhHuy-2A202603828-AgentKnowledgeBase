@@ -1,440 +1,146 @@
 # Báo cáo Lab Day 17 — Agent Knowledge Base
 
-> Sao chép tệp này thành `REPORT.md` ở gốc repo. Tối đa 4 trang. Mỗi nhận định nên dẫn về một con số hoặc một câu hỏi cụ thể (`q11`, `q14`…).
-
-**Họ tên:** Nguyễn Tài Minh Huy
-**MSSV:** 2A202603828
-**Provider / model:** `LLM_PROVIDER=openai`,
-`MODEL_STRONG=openai/gpt-4.1-mini`,
-`MODEL_FAST=openai/gpt-4o-mini`
+**Họ tên:** Nguyễn Tài Minh Huy · **MSSV:** 2A202603828  
+**Provider:** OpenRouter (`LLM_PROVIDER=openai`) · **Strong:** `openai/gpt-4.1-mini` · **Fast:** `openai/gpt-4o-mini`.
 
 ## 0. Đọc repo (mục 0.1)
 
-1. Vì sao benchmark công bằng giữa các hệ thống? Token của các thread song song được cộng vào đâu?
-Cùng bộ 25 câu hỏi, cùng cấu hình model và chung hàm chat(). Token của worker được cộng vào Usage của thread cha thông qua _merge() và _lock.
-
-
-2. Metadata của một trang trong `data/raw/`; `prev/next`, `links`, `symbols` dùng ở phần nào?
-url, title, section, prev, next, links, symbols, slug. prev/next và links hỗ trợ điều hướng tài liệu; symbols hỗ trợ xây dựng Knowledge Graph và GraphRAG.
-
-
-3. Các loại câu hỏi trong `questions.json`; loại nào bạn đoán flat RAG sẽ thua (ghi lại để đối chiếu ở mục 7)?
-13 single-hop, 4 multi-hop, 2 aggregation, 3 cross-component, 1 conflict và 2 unanswerable.
-
+1. Các hệ thống dùng chung 25 câu hỏi, cấu hình model và hàm `chat()`. Usage của worker được cộng vào thread cha qua `_merge()` và `_lock`.
+2. Metadata gồm `url`, `title`, `section`, `prev`, `next`, `links`, `symbols`, `slug`. `prev/next` và `links` hỗ trợ điều hướng; `symbols` hỗ trợ Knowledge Graph và GraphRAG.
+3. Dataset gồm 13 single-hop, 4 multi-hop, 2 aggregation, 3 cross-component, 1 conflict và 2 unanswerable. Dự đoán trước benchmark chưa được ghi nhận; giả thuyết cần đối chiếu là Flat RAG có thể gặp khó với aggregation và conflict.
 
 ## 1. Khám phá corpus
 
-| Section | Số trang |
-|---|---:|
-| timeline-js | 24 |
-| timeline-react | 21 |
-| examples | 13 |
-| features | 12 |
-| installing | 10 |
-| basics | 8 |
-| best-practices | 7 |
-| integrations | 6 |
-| about | 5 |
-| graph-nexus | 3 |
-| site | 1 |
-| **Tổng cộng** | **110** |
+| Section | Số trang | Section | Số trang |
+|---|---:|---|---:|
+| timeline-js | 24 | timeline-react | 21 |
+| examples | 13 | features | 12 |
+| installing | 10 | basics | 8 |
+| best-practices | 7 | integrations | 6 |
+| about | 5 | graph-nexus | 3 |
+| site | 1 | **Tổng** | **110** |
 
-- Trang dài nhất: `graph-nexus-timeline-js-api`
-  (41.246 ký tự).
-- Trang ngắn nhất: `examples-teammessages`
-  (105 ký tự).
-- Số cặp gần trùng: 16 cặp, liên quan đến 32 trang.
-- Phương pháp: Jaccard Similarity, 5-word shingles,
-  threshold = 0.5.
-- Cặp tương đồng cao nhất:
-  `graph-nexus-timeline-js-handling-time`
-  và `graph-nexus-timeline-react-handling-time` (0.9784).
-- Top symbols:
-  - `Chart.load`: 12 trang.
-  - `Chart.layout`: 10 trang.
-  - `Chart.foreground`: 8 trang.
+Dài nhất: `graph-nexus-timeline-js-api` (41.246 ký tự); ngắn nhất: `examples-teammessages` (105). Có 16 cặp gần trùng (32 trang), Jaccard trên 5-word shingles, ngưỡng 0.5. Cặp handling-time JS/React đạt 0.9784. Top symbols: `Chart.load` (12 trang), `Chart.layout` (10), `Chart.foreground` (8).
 
-Nhận xét (2–4 câu): Corpus có 16 cặp tài liệu gần trùng lặp, đặc biệt giữa JavaScript và React, nên hệ thống có thể truy xuất nhầm tài liệu. Độ dài các trang chênh lệch lớn, từ 105 đến 41.246 ký tự, khiến việc chia chunk và giữ đủ ngữ cảnh trở nên khó khăn. Ngoài ra, `Chart.load` xuất hiện trong 12 trang khác nhau, cho thấy thông tin nằm rải rác ở nhiều tài liệu và một chunk có thể không đủ để trả lời câu hỏi.
+Corpus có nhiều nội dung tương tự giữa JS và React, dễ làm retrieval nhầm phạm vi. Chênh lệch độ dài lớn gây khó cho chunking; thông tin về cùng một API cũng nằm rải rác nhiều trang.
 
 ## 2. Chunking, BM25, flat RAG
 
 | Metric | Fixed | Heading |
 |---|---:|---:|
-| Số chunks | 499 | 808 |
-| Median (chars) | 1200 | 386 |
-| Max (chars) | 1200 | 3578 |
+| Chunks | 499 | 808 |
+| Median chars | 1200 | 386 |
+| Max chars | 1200 | 3578 |
 
-| Câu hỏi | Gold page | Fixed top-6 | Heading top-6 |
+| Câu | Gold page (slug) | Fixed top-6 | Heading top-6 |
 |---|---|---|---|
-| q01 | graph-nexus-integrations-webgl | Có | Có |
-| q02 | graph-nexus-integrations-webgl | Có | Có |
+| q01, q02 | graph-nexus-integrations-webgl | Có | Có |
 | q03 | graph-nexus-basics-layout-basics | Có | Có |
-| q04 | graph-nexus-basics-combos, graph-nexus-basics-layout-basics | Có | Có |
+| q04 | graph-nexus-basics-combos; graph-nexus-basics-layout-basics | Có | Có |
 | q05 | graph-nexus-features-self-links | Có | Có |
 
-Hit@6: Fixed 5/5 (100%), Heading 5/5 (100%).
-
-CP2 unit tests: 4 passed.
-Full test suite: 8 passed, 12 failed (remaining TODOs).
-
-Vì sao breadcrumb và tokenizer tách `camelCase` giúp BM25?
+Hit@6 (ít nhất một gold page): 5/5 ở cả hai chiến lược. Heading tạo chunk nhỏ hơn theo median; max có thể vượt ngưỡng khi giữ nguyên đoạn dài/code fence. Breadcrumb giữ tiêu đề và ngữ cảnh mục; tách `camelCase` giúp BM25 khớp cả tên API và các từ thành phần. CP2: 4/4 tests pass; toàn suite tại thời điểm đó 8/20.
 
 ## 3. Agentic loop
 
-### 3.1. Kết quả kiểm thử
-
-- CP3 unit tests: 3 passed, 17 deselected.
-- Full test suite: 11 passed, 9 failed.
-- 9 tests còn lại thuộc các TODO của Part 4–7.
-- Kiểm thử OpenRouter thực tế: thành công.
-
-### 3.2. Kết quả thực nghiệm
-
-| Question | Steps | Actions | Sufficient | Context tokens |
+| Câu | Bước | Hành động | Sufficient | Context tokens |
 |---|---:|---|---|---:|
-| q01 - WebGL support | 1 | answer | True | 266 |
-| q06 - Self links | 1 | answer | True | 820 |
-| q17 - Beta features | 1 | answer | True | 791 |
-| q18 - API deprecation | 1 | answer | True | 585 |
-| 3D + Map mode | 1 | answer | False | 523 |
-| License cost | 3 | search → search → search | False | 1109 |
+| q01 | 1 | answer | True | 266 |
+| q06 | 1 | answer | True | 820 |
+| q17 | 1 | answer | True | 791 |
+| q18 | 1 | answer | True | 585 |
+| 3D + Map | 1 | answer | False | 523 |
+| q24 | 3 | search × 3 | False | 1109 |
 
-### 3.3. Single-hop, Multi-hop và Unanswerable
+q01 trả về `GraphNexus.webGLSupport()`; q06, q17, q18 được Judge đánh giá đủ ngay lần đầu. Chưa quan sát được `follow_links`, nên chưa có trace đáp ứng trường hợp này. Với 3D + Map, `sufficient=False` nhưng action là `answer`; đây là bất nhất của controller, có nguy cơ trả lời khi thiếu bằng chứng. q24 từ chối trả lời giá license. CP3: 3/3 tests pass; toàn suite 11/20.
 
-**Single-hop:**
-- Question: q01.
-- Steps: 1.
-- Sufficient: True.
-- API được trả về: GraphNexus.webGLSupport().
-
-**Multi-hop:**
-- Questions: q06, q17, q18.
-- Cả ba câu đều có sufficient=True ngay bước đầu tiên.
-- Chưa quan sát được action follow_links.
-
-**Unanswerable:**
-- Question: Commercial Nexus license cost.
-- Steps: 3.
-- Sufficient: False.
-- Final answer: "The documentation does not cover this."
-
-### 3.4. So sánh Flat RAG và Agentic RAG
-
-Question: q01 - WebGL support.
-
-| Metric | Flat RAG | Agentic RAG |
-|---|---:|---:|
-| LLM calls | TODO | TODO |
-| Cached calls | TODO | TODO |
-| Input tokens | TODO | TODO |
-| Output tokens | TODO | TODO |
-| Context tokens | TODO | 266 |
-| Cost (USD) | TODO | TODO |
-
-### 3.5. Nhận xét và hạn chế
-
-- Multi-hop questions:
-  TODO: Giải thích vì sao retrieval ban đầu đã đủ
-  evidence cho q06, q17 và q18.
-
-- Controller inconsistency:
-  Câu hỏi 3D + Map mode có sufficient=False
-  nhưng action=answer.
-  TODO: Phân tích ảnh hưởng của trường hợp này.
-
-- Abstention:
-  Agent không đưa ra giá license khi tài liệu
-  không cung cấp thông tin tương ứng.
-
-- Follow links:
-  Chưa quan sát được action follow_links
-  trong các lần chạy thực tế.
-
-- Cost and latency:
-  TODO: Nhận xét sau khi có kết quả so sánh
-  Flat RAG và Agentic RAG.
-
+So sánh trung bình 25 câu (mục 7): Agentic dùng 2.4 LLM calls so với 1.0 của Flat, 1950/126 token vào/ra so với 1000/87; latency 4.72s so với 2.01s, cost/query $0.0006 so với $0.0005 (số làm tròn, không gồm judge). Accuracy tăng từ 96% lên 98%. Chưa có thống kê cache/context riêng cho q01 của cả hai hệ thống.
 
 ## 4. Compiled wiki
 
-### 4.1. Wiki Compilation Results
-
-| Metric | Smoke Test | Full Build |
+| Metric | Smoke | Full build |
 |---|---:|---:|
-| Pages | 10 | 110 |
-| Topics | 7 | 22 |
-| Near duplicates | 0 | 16 |
-| Reported conflict lines | 0 | 5 |
+| Pages / topics | 10 / 7 | 110 / 22 |
+| Duplicates / lint lines | 0 / 0 | 16 / 5 |
 | LLM calls | 17 | 22 |
-| Input tokens | 10848 | 57094 |
-| Output tokens | 4800 | 20676 |
-| LLM seconds | 76.9 | 363.4 |
-| Cost USD | 0.0095 | 0.0559 |
+| Tokens in / out | 10848 / 4800 | 57094 / 20676 |
+| LLM seconds / USD | 76.9 / 0.0095 | 363.4 / 0.0559 |
 
-### 4.2. Validation
+`index.md`, `_lint.md` và 22 topic articles được tạo; CP4: 2/2 tests pass, toàn suite 13/20. Ví dụ duplicate: `graph-nexus-timeline-react-accessibility` → `graph-nexus-timeline-js-accessibility`.
 
-- CP4 unit tests: 2 passed, 18 deselected.
-- Full test suite: 13 passed, 7 failed.
-- Full corpus coverage: 110 pages.
-- 22 topic articles generated.
-- index.md generated.
-- _lint.md generated.
+Dòng duy nhất được đánh dấu rõ `CONFLICT:` trong topic article:
 
-### 4.3. Near Duplicate Detection
+> CONFLICT: Nexus core library requires no obfuscation nor bundle-size padding [graph-nexus-timeline-js-obfuscation-requirements] vs Nexus core library source must be obfuscated and combined with app code, with bundle size padding [graph-nexus-best-practices-obfuscation-requirements].
 
-- Method: Jaccard similarity on 5-word shingles.
-- Threshold: 0.5.
-- Duplicate pages detected: 16.
-- Canonical selection: lexicographical slug ordering.
+Đối chiếu hai trang gốc: trang thuộc `timeline-js` không yêu cầu obfuscation, trang `best-practices` yêu cầu obscuring và bundle lớn hơn ít nhất 20%. Khác biệt phạm vi component có thể giải thích mâu thuẫn; không nên gộp hai yêu cầu thành một quy tắc chung. Bốn lint lines còn lại không khẳng định mâu thuẫn thực sự.
 
-Example:
+**Mâu thuẫn PDF (q11), kiểm tra trực tiếp tài liệu gốc:** `graph-nexus-features-pdf-export` nói PDF writer tích hợp sẵn, không cần dependency. `graph-nexus-about-security` và `graph-nexus-integrations-third-party-libraries` lại nói PDF export dùng PDFKit (có thể thêm SVG-to-PDFKit); `graph-nexus-installing-upgrading` cũng liệt kê PDFKit là bắt buộc. Đây là mâu thuẫn tài liệu; chưa có căn cứ xác định phiên bản nào đúng. Không quan sát được compiler gắn nhãn mâu thuẫn PDF trong lint output.
 
-graph-nexus-timeline-react-accessibility
--> graph-nexus-timeline-js-accessibility
-
-### 4.4. Conflict Detection
-
-- Reported conflict lines: 5.
-- Unique explicitly marked conflicts: 1.
-- Topic: dependencies-security.
-- Source A: graph-nexus-timeline-js-obfuscation-requirements.
-- Source B: graph-nexus-best-practices-obfuscation-requirements.
-- Conflict subject: JavaScript source code obfuscation.
-
-### 4.5. Wiki Question Answering
-
-| Question | Observed result |
-|---|---|
-| 3D view with map mode | Cannot be used together effectively |
-| Aggregate links beta | Production use is possible, but breaking changes may occur |
-| JavaScript obfuscation | Required for Nexus Core, not required for Timeline |
-
-Retrieved wiki topics:
-
-- Test 1: 3d-view, layouts.
-- Test 2: aggregate-links, versions-upgrading.
-- Test 3: dependencies-security, frameworks, build-typescript.
-
-### 4.6. Operational Incident
-
-- Error: HTTP 402.
-- Cause: insufficient OpenRouter credits.
-- Previous available balance: -0.16 USD.
-- Credits replenished: 5.00 USD.
-- Available balance after replenishment: 4.84 USD.
-- Recovery: resumed full wiki compilation.
-- Workers: 4.
-- Existing enrichment cache was preserved.
-- Final full build: successful.
-
-### 4.7. Limitations and Analysis
-
-- TODO: Explain whether the detected obfuscation
-  conflict is a true contradiction or a
-  component-specific difference.
-- TODO: Explain why reported conflict lines differ
-  from explicitly marked conflicts.
-- TODO: Compare Compiled Wiki answers with
-  Agentic RAG answers.
-- The reported Full Build cost does not represent
-  the total cost of all previous CP4 attempts.
+Ba truy vấn Wiki (3D + Map, q17, obfuscation) đều sinh câu trả lời; truy vấn 3D diễn đạt kém dứt khoát hơn Agentic, q17 nêu rủi ro breaking changes, obfuscation phân biệt Core/Timeline. Build từng bị HTTP 402, sau khi bổ sung credits và giữ cache đã chạy thành công với 4 workers. Chi phí full build không bao gồm toàn bộ enrichment trước đó.
 
 ## 5. Knowledge graph
 
-### 5.1. Knowledge Graph Build Results
-
-| Metric | Offline | Smoke Test | Full Build |
+| Metric | Offline | Smoke | Full |
 |---|---:|---:|---:|
 | Pages | 110 | 10 | 110 |
-| Nodes | 398 | 84 | 1466 |
-| Edges | 1557 | 135 | 4518 |
-| Node types | 4 | 8 | 12 |
-| Relationship types | 6 | 6 | 15 |
+| Nodes / edges | 398 / 1557 | 84 / 135 | 1466 / 4518 |
 | LLM calls | 0 | 10 | 100 |
-| Input tokens | 0 | 4287 | 134144 |
-| Output tokens | 0 | 3268 | 71872 |
-| LLM seconds | 0 | 56.3 | 1177.3 |
-| Cost USD | 0 | 0.0069 | 0.1687 |
+| Tokens in / out | 0 / 0 | 4287 / 3268 | 134144 / 71872 |
+| LLM seconds / USD | 0 / 0 | 56.3 / 0.0069 | 1177.3 / 0.1687 |
 
-### 5.2. Node Distribution
+**Nodes:** Page 110, Section 11, Symbol 266, Object 11; Feature 327, Option 265, Value 209, Method 99, Event 49, Library 49, Component 42, Mode 28.
 
-| Node Type | Count |
-|---|---:|
-| Feature | 327 |
-| Symbol | 266 |
-| Option | 265 |
-| Value | 209 |
-| Page | 110 |
-| Method | 99 |
-| Event | 49 |
-| Library | 49 |
-| Component | 42 |
-| Mode | 28 |
-| Section | 11 |
-| Object | 11 |
-| Total | 1466 |
+| Layer | Edges | Relationships (count) |
+|---|---:|---|
+| Deterministic | 1401 | MENTIONS 434; MEMBER_OF 415; LINKS_TO 347; IN_SECTION 110; NEXT 95 |
+| Extracted | 1050 | CONFIGURED_BY 377; REQUIRES 214; PART_OF 171; DEFAULT_IS 149; ALTERNATIVE_TO 54; IGNORES 54; INCOMPATIBLE_WITH 21; REPLACED_BY 10 |
+| Derived | 2067 | MENTIONED_IN 1487; RELATED 580 |
 
-### 5.3. Relationship Distribution
+Ba triple hữu ích đã quan sát: `bind()` → REPLACED_BY → `on()` (events-basics); `pan()` → REPLACED_BY → Leaflet `flyTo` (map-mode); `map mode` → INCOMPATIBLE_WITH → `view3d` (3d-view). Ví dụ quan hệ đáng nghi: `Chart.layout` → REQUIRES → `loaded data` trong layout-basics, trong khi evidence chỉ nói gọi layout sau load thường là ý hay. Evidence có thật nhưng không chứng minh quan hệ bắt buộc; bộ lọc evidence chưa kiểm tra đầy đủ ngữ nghĩa. Tỉ lệ loại do ontology/evidence chưa đo, vì log hiện có chỉ cho biết triples được giữ lại.
 
-| Relationship | Count |
-|---|---:|
-| MENTIONED_IN | 1487 |
-| RELATED | 580 |
-| MENTIONS | 434 |
-| MEMBER_OF | 415 |
-| CONFIGURED_BY | 377 |
-| LINKS_TO | 347 |
-| REQUIRES | 214 |
-| PART_OF | 171 |
-| DEFAULT_IS | 149 |
-| IN_SECTION | 110 |
-| NEXT | 95 |
-| ALTERNATIVE_TO | 54 |
-| IGNORES | 54 |
-| INCOMPATIBLE_WITH | 21 |
-| REPLACED_BY | 10 |
-| Total | 4518 |
-
-### 5.4. Graph Layers
-
-| Layer | Edges |
-|---|---:|
-| Deterministic | 1401 |
-| Extracted | 1050 |
-| Derived | 2067 |
-| Total | 4518 |
-
-### 5.5. Validation
-
-- CP5 unit tests: 3 passed, 17 deselected.
-- Full test suite: 16 passed, 4 failed.
-- Remaining failed tests belong to Part 6 and Part 7.
-- Offline graph build: successful.
-- LLM smoke test: successful.
-- Full knowledge graph build: successful.
-- Corpus coverage: 110/110 pages.
-- Generated artifacts:
-  - out/graph.json
-  - out/graph.graphml
-
-### 5.6. Cost and Cache
-
-- Smoke test cost: 0.0069 USD.
-- Full build cost: 0.1687 USD.
-- Total reported CP5 build cost: 0.1756 USD.
-- Total LLM calls: 110.
-- The full build reused extraction results
-  from the first 10 pages.
-- Only the remaining 100 pages required
-  additional extraction calls.
-
-### 5.7. Limitations and Analysis
-
-- TODO: Inspect representative extracted triples
-  and verify their evidence against source pages.
-- TODO: Explain how the extracted and derived
-  layers support multi-hop retrieval.
-- Stretch SIMILAR_TO relationships not implemented.
-- GraphRAG evaluation will be conducted in Part 6.
+Các cạnh semantic và MENTIONED_IN nối concepts với nguồn; RELATED mở rộng sang trang có concepts chung. CP5: 3/3 tests pass; toàn suite 16/20. Graph JSON/GraphML được tạo. Chi phí hai lần chạy LLM: $0.1756, 110 calls; full build tái sử dụng 10 trang smoke. Stretch SIMILAR_TO chưa triển khai.
 
 ## 6. GraphRAG
 
-### 6.1. GraphRAG Implementation
+Seed matching + BM25, BFS hai chiều với hop limit, relation filter và hub cut-off; context gồm graph facts và passages. Hai truy vấn offline `map mode`, `Chart.layout` thành công; CP6: 2/2 tests pass, toàn suite 18/20.
 
-- Seed selection: entity matching and BM25 page retrieval.
-- Graph expansion: Breadth-First Search (BFS).
-- Traversal direction: incoming and outgoing edges.
-- Hop limit and hub cut-off applied.
-- Structural relationship filtering applied.
-- Evidence: graph facts and source passages.
-- Hybrid RAG: graph evidence combined with flat retrieval.
+| Câu | Seeds | Subgraph nodes / edges | Pages graph / hybrid |
+|---|---:|---:|---:|
+| 3D + Map | 6 | 301 / 603 | 6 / 6 |
+| q06 | 9 | 233 / 430 | 6 / 7 |
 
-### 6.2. Unit Test Results
+Cả bốn lần sinh câu trả lời thành công, có citations. Hybrid bổ sung `graph-nexus-features-graph-centrality` ở q06. Seed chung như `view`, `mode`, `chart` có thể tăng noise; alias Leaflet/Leaflet.js chưa hợp nhất. q11: Flat, Graph và Hybrid đều recall 100% nhưng score 0.5; chưa có danh sách page cụ thể của q11 để đối chiếu top-6 và subgraph. Thí nghiệm bỏ hub cut-off chưa thực hiện, nên chưa kết luận mức tăng nodes hay chất lượng.
 
-- CP6 unit tests: 2 passed, 18 deselected.
-- Full test suite: 18 passed, 2 failed.
-- The remaining two tests belong to Part 7.
-
-### 6.3. Offline Graph Queries
-
-| Query | Result |
-|---|---|
-| map mode | Successful |
-| Chart.layout | Successful |
-
-Representative relationships:
-
-- map mode -[INCOMPATIBLE_WITH]-> view3d
-- map mode -[REQUIRES]-> Leaflet
-- map mode -[PART_OF]-> Nexus
-- Chart.layout -[CONFIGURED_BY]-> LayoutOptions
-- Chart.layout -[REQUIRES]-> Chart instance
-
-### 6.4. GraphRAG and Hybrid RAG Evaluation
-
-| Metric | Graph 3D | Hybrid 3D | Graph q06 | Hybrid q06 |
-|---|---:|---:|---:|---:|
-| Seeds | 6 | 6 | 9 | 9 |
-| Subgraph nodes | 301 | 301 | 233 | 233 |
-| Subgraph edges | 603 | 603 | 430 | 430 |
-| Retrieved pages | 6 | 6 | 6 | 7 |
-| Answer generated | Yes | Yes | Yes | Yes |
-| Source citations | Yes | Yes | Yes | Yes |
-
-### 6.5. Question Answering Results
-
-Question 1: Can I use the 3D view together with map mode?
-
-- GraphRAG: No. Map mode is always 2D.
-- Hybrid RAG: No. The view3d option is ignored in map mode.
-- Source: graph-nexus-features-3d-view.
-
-Question 2 (q06): Do self links affect PageRank or degree scores?
-
-- GraphRAG: No.
-- Hybrid RAG: No.
-- Both systems retrieved the self-links documentation.
-- Hybrid RAG additionally retrieved:
-  graph-nexus-features-graph-centrality.
-
-### 6.6. Comparison
-
-| System | 3D and Map Mode |
-|---|---|
-| Agentic RAG | Answer generated, sufficient=False |
-| Compiled Wiki | Answer generated |
-| GraphRAG | Detailed answer with citations |
-| Hybrid RAG | Direct answer with citations |
-
-### 6.7. Limitations and Analysis
-
-- Entity aliases observed: Leaflet and Leaflet.js.
-- Some extracted relations require manual semantic validation.
-- Broad entity seeds observed: view, mode, chart, links.
-- Evaluation sample: two questions and four answer runs.
-- Full benchmark accuracy has not yet been measured.
-
-- TODO: Explain how additional flat retrieval
-  affects Hybrid RAG evidence coverage.
-
-- TODO: Discuss the trade-off between subgraph
-  size, context quality and retrieval noise.
 ## 7. Benchmark
 
-Dán bảng chính từ `out/benchmark.md`:
+6 systems × 25 questions = 150 evaluations, 0 errors; 20/20 offline tests pass (0.72s), 4 workers. Generator và judge cùng strong model. Giá cấu hình strong $0.4/$1.6, fast $0.15/$0.6 mỗi triệu token vào/ra.
 
 | system | accuracy | gold-page recall | latency (s) | LLM calls | tokens in / out | cost / q (USD) | errors |
 |---|---|---|---|---|---|---|---|
+| closed_book | 36% | 0% | 1.69 | 1.0 | 52 / 47 | 0.0001 | 0 |
+| flat | 96% | 93% | 2.01 | 1.0 | 1000 / 87 | 0.0005 | 0 |
+| agentic | 98% | 92% | 4.72 | 2.4 | 1950 / 126 | 0.0006 | 0 |
+| wiki | 78% | 98% | 1.90 | 1.0 | 1970 / 71 | 0.0009 | 0 |
+| graph | 94% | 77% | 2.34 | 1.0 | 2601 / 82 | 0.0012 | 0 |
+| hybrid | 96% | 96% | 2.12 | 1.0 | 2718 / 87 | 0.0012 | 0 |
 
-1. Hệ thống thắng ở từng loại câu, và vì sao (1–2 câu cụ thể làm dẫn chứng): …
-2. Recall có giải thích được accuracy không? Trường hợp recall cao mà vẫn sai: …
-3. Điểm hoà vốn của wiki / graph (cách tính và kết quả): …
-4. Kiểm tra tay 5 câu: đồng ý với judge …/5. Thiên lệch có thể có khi judge cùng model với generator: …
+| Type | Closed | Flat | Agentic | Wiki | Graph | Hybrid |
+|---|---:|---:|---:|---:|---:|---:|
+| Aggregation (2) | 25% | 75% | 100% | 75% | 50% | 75% |
+| Conflict (1) | 50% | 50% | 50% | 50% | 50% | 50% |
+| Cross-component (3) | 83% | 100% | 100% | 50% | 100% | 100% |
+| Multi-hop (4) | 62% | 100% | 100% | 75% | 100% | 100% |
+| Single-hop (13) | 23% | 100% | 100% | 85% | 100% | 100% |
+| Unanswerable (2) | 0% | 100% | 100% | 100% | 100% | 100% |
 
-Giới hạn của kết quả (cỡ mẫu, số lần chạy, giá token có thật hay placeholder): …
+Agentic đứng đầu aggregation; q07 đạt 1.0 so với Flat/Hybrid 0.5 và Graph 0.0 (recall 0). Các hệ thống RAG đều đạt 1.0 ở q24/q25. Wiki recall 98% nhưng accuracy 78%; q01, q09, q15 đều recall 1.0 nhưng score 0, cho thấy coverage không bảo đảm câu trả lời chính xác; mất chi tiết khi compilation là một giả thuyết. Hybrid cải thiện recall từ 77% lên 96% so với Graph, accuracy từ 94% lên 96%. q11 cả sáu hệ thống đạt 0.5; nguyên nhân cụ thể cần đọc candidate answers và judge reasons, chưa có trong log được cung cấp.
+
+**Điểm hòa vốn:** Index wiki $0.0559 (22 calls), graph $0.1687 (100 calls), tổng $0.2246. So với Flat, công thức N = indexing cost / (cost_flat − cost_indexed/query). Với giá đã làm tròn, wiki: mẫu số 0.0005 − 0.0009 < 0; graph: 0.0005 − 0.0012 < 0. Không có điểm hòa vốn dương theo chi phí truy vấn hiện tại. Chưa tính lợi ích nghiệp vụ hoặc chi phí cập nhật index.
+
+**Kiểm tra tay judge:** Chưa xác nhận số câu đồng ý /5 do chưa có candidate answers và judge reasons. Có thể kiểm tra q01, q07, q09, q11, q24 từ `out/bench_results.jsonl` đối chiếu reference và nguồn. Judge cùng model với generator có thể thiên lệch theo cách diễn đạt hoặc bỏ sót lỗi chung.
+
+**Giới hạn:** 25 câu, một lần benchmark (có resume/cache); accuracy là điểm trung bình 0/0.5/1, không phải tỷ lệ câu đúng hoàn toàn. Giá theo cấu hình, chưa đối soát hóa đơn; query cost không gồm judge. Cache replay latency; indexing cost không gồm mọi lần chạy trước. Không suy rộng kết quả cho mọi SDK.
 
 ## 8. Khuyến nghị
 
-> *"Với một bộ tài liệu SDK thật của công ty, tôi sẽ chọn … vì …"*
-
-(3–5 câu, dựa trên số liệu ở mục 7.)
+Với một bộ tài liệu SDK thật của công ty, tôi sẽ chọn Flat RAG làm kiến trúc mặc định vì đạt accuracy 96%, recall 93%, latency 2.01 giây và chi phí 0.0005 USD/câu hỏi. Với câu hỏi phức tạp, tôi sẽ cân nhắc Agentic RAG vì đạt accuracy cao nhất (98%) nhưng latency tăng lên 4.72 giây. Hybrid RAG phù hợp khi cần kết hợp truy xuất văn bản và quan hệ ngữ nghĩa, với accuracy và recall đều 96%, nhưng chi phí cao hơn Flat. Tôi sẽ triển khai Flat trước, rồi bổ sung kiến trúc phức tạp khi yêu cầu thực tế chứng minh cần thiết. Khuyến nghị dựa trên 25 câu benchmark và cần được kiểm chứng trên dữ liệu công ty.
