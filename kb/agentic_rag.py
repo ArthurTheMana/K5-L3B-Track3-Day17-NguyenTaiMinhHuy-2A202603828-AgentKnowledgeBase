@@ -21,8 +21,8 @@ from .crawl import load_pages
 from .flat_rag import format_chunks, generate
 from .retriever import get_retriever
 
-MAX_EVIDENCE_CHARS = 14000      # what the controller and the generator get to see
-PAGE_CHARS = 5000               # open_page truncates long pages
+MAX_EVIDENCE_CHARS = 14000
+PAGE_CHARS = 5000
 
 JUDGE_SYSTEM = """You control retrieval for a question-answering agent over the Graph Nexus SDK docs.
 Look at the question and the evidence collected so far. Evidence is SUFFICIENT only if a careful reader
@@ -50,42 +50,127 @@ def _pages() -> dict[str, dict]:
 
 # --------------------------------------------------------------------------- tools
 def tool_search(query: str, k: int = 4) -> list[dict]:
-    return [{"id": c["id"], "slug": c["slug"], "text": c["text"]} for c in get_retriever().search(query, k)]
+    return [
+        {
+            "id": c["id"],
+            "slug": c["slug"],
+            "text": c["text"]
+        }
+        for c in get_retriever().search(query, k)
+    ]
 
 
 def tool_open_page(slug: str) -> list[dict]:
     page = _pages().get(slug.strip().strip("[]"))
+
     if not page:
         return []
-    return [{"id": f"{page['slug']}#page", "slug": page["slug"],
-             "text": f"{page['title']} (full page)\n\n{page['markdown'][:PAGE_CHARS]}"}]
+
+    return [{
+        "id": f"{page['slug']}#page",
+        "slug": page["slug"],
+        "text": (
+            f"{page['title']} (full page)\n\n"
+            f"{page['markdown'][:PAGE_CHARS]}"
+        )
+    }]
 
 
 def tool_follow_links(slug: str) -> list[dict]:
     page = _pages().get(slug.strip().strip("[]"))
+
     if not page:
         return []
-    lines = [f"- {s}: {_pages()[s]['title']}" for s in page["links"] if s in _pages()]
+
+    lines = [
+        f"- {s}: {_pages()[s]['title']}"
+        for s in page["links"]
+        if s in _pages()
+    ]
+
     if page.get("next") in _pages():
-        lines.append(f"- {page['next']}: {_pages()[page['next']]['title']} (next page)")
-    return [{"id": f"{page['slug']}#links", "slug": page["slug"],
-             "text": f"Pages linked from {page['slug']}:\n" + "\n".join(lines)}]
+        lines.append(
+            f"- {page['next']}: "
+            f"{_pages()[page['next']]['title']} (next page)"
+        )
+
+    return [{
+        "id": f"{page['slug']}#links",
+        "slug": page["slug"],
+        "text": (
+            f"Pages linked from {page['slug']}:\n"
+            + "\n".join(lines)
+        )
+    }]
 
 
-TOOLS = {"search": tool_search, "open_page": tool_open_page, "follow_links": tool_follow_links}
+TOOLS = {
+    "search": tool_search,
+    "open_page": tool_open_page,
+    "follow_links": tool_follow_links
+}
 
 
 def _context(evidence: dict[str, dict]) -> str:
     text = format_chunks(list(evidence.values()))
-    return text[-MAX_EVIDENCE_CHARS:] if len(text) > MAX_EVIDENCE_CHARS else text
+
+    return (
+        text[-MAX_EVIDENCE_CHARS:]
+        if len(text) > MAX_EVIDENCE_CHARS
+        else text
+    )
 
 
 # --------------------------------------------------------------------------- agent
-def judge(question: str, evidence: dict[str, dict], history: list[dict]) -> dict:
+def judge(
+    question: str,
+    evidence: dict[str, dict],
+    history: list[dict]
+) -> dict:
     """Ask the fast model for a sufficiency verdict + next action. Always returns a dict with
     keys sufficient (bool), missing (str), action (str), arg (str)."""
+
     # Part 3 — TODO: build the prompt (question, evidence, previous actions), call llm.chat with
-    raise NotImplementedError("TODO(Part 3): build the prompt (question, evidence, previous actions), call llm.chat with")
+
+    prompt = (
+        f"Question: {question}\n\n"
+        f"Evidence:\n{_context(evidence)}\n\n"
+        f"Previous actions:\n"
+        f"{json.dumps(history, ensure_ascii=False)}"
+    )
+
+    text = llm.chat(
+        prompt,
+        system=JUDGE_SYSTEM,
+        tier="fast",
+        max_tokens=300
+    )
+
+    verdict = llm.parse_json(text, default={})
+
+    if not isinstance(verdict, dict):
+        verdict = {}
+
+    action = verdict.get("action", "answer")
+
+    if not isinstance(action, str):
+        action = "answer"
+
+    if action not in TOOLS and action != "answer":
+        action = "answer"
+
+    sufficient = verdict.get("sufficient", False) is True
+
+    # Sufficient evidence forces the agent to stop.
+    if sufficient:
+        action = "answer"
+
+    return {
+        "sufficient": sufficient,
+        "missing": str(verdict.get("missing") or ""),
+        "action": action,
+        "arg": str(verdict.get("arg") or "")
+    }
 
 
 def answer(question: str, max_steps: int = 4) -> dict:
@@ -98,15 +183,84 @@ def answer(question: str, max_steps: int = 4) -> dict:
     3. generate(question, context). Record whether the last verdict was sufficient: that is the
        signal for *selective generation* (you may abstain when it is False).
     """
+
     # Part 3 — TODO: implement the loop described above
-    raise NotImplementedError("TODO(Part 3): implement the loop described above")
+
+    evidence = {
+        item["id"]: item
+        for item in tool_search(question)
+    }
+
+    trace = []
+
+    for _ in range(max_steps):
+
+        v = judge(question, evidence, trace)
+
+        v["added"] = 0
+        trace.append(v)
+
+        # Stop when the controller requests an answer.
+        if v["action"] == "answer" or not v["arg"]:
+            break
+
+        # Execute the selected retrieval tool.
+        new = [
+            it for it in TOOLS[v["action"]](v["arg"])
+            if it["id"] not in evidence
+        ]
+
+        # Record the number of newly retrieved items.
+        v["added"] = len(new)
+
+        # Stop when no new evidence is found.
+        if not new:
+            break
+
+        evidence.update({
+            it["id"]: it for it in new
+        })
+
+    # Generate the final answer from collected evidence.
+    context = _context(evidence)
+    result = generate(question, context)
+
+    return {
+        "answer": result,
+        "pages": sorted({
+            it["slug"]
+            for it in evidence.values()
+        }),
+        "steps": len(trace),
+        "sufficient": (
+            trace[-1]["sufficient"]
+            if trace else False
+        ),
+        "trace": trace,
+        "context_tokens": llm.approx_tokens(context)
+    }
 
 
 if __name__ == "__main__":
-    q = " ".join(sys.argv[1:]) or "Can I use the 3D view together with map mode?"
+    q = (
+        " ".join(sys.argv[1:])
+        or "Can I use the 3D view together with map mode?"
+    )
+
     out = answer(q)
+
     for i, t in enumerate(out["trace"], 1):
-        print(f"step {i}: sufficient={t['sufficient']} -> {t['action']}({t['arg']})  missing: {t['missing'][:80]}")
+        print(
+            f"step {i}: sufficient={t['sufficient']} "
+            f"-> {t['action']}({t['arg']}) "
+            f" missing: {t['missing'][:80]}"
+        )
+
     print("\n" + out["answer"])
+
     print("\npages:", ", ".join(out["pages"]))
-    print(json.dumps({k: out[k] for k in ("steps", "sufficient", "context_tokens")}))
+
+    print(json.dumps({
+        k: out[k]
+        for k in ("steps", "sufficient", "context_tokens")
+    }))

@@ -81,13 +81,79 @@ Vì sao breadcrumb và tokenizer tách `camelCase` giúp BM25?
 
 ## 3. Agentic loop
 
-| Câu | Số bước | Chuỗi hành động | Dừng vì |
-|---|---|---|---|
-| (dừng ngay bước 1) | | | |
-| (phải `follow_links`) | | | |
-| q24 hoặc q25 | | | |
+### 3.1. Kết quả kiểm thử
 
-Agentic tốn thêm bao nhiêu lời gọi LLM / token so với flat?
+- CP3 unit tests: 3 passed, 17 deselected.
+- Full test suite: 11 passed, 9 failed.
+- 9 tests còn lại thuộc các TODO của Part 4–7.
+- Kiểm thử OpenRouter thực tế: thành công.
+
+### 3.2. Kết quả thực nghiệm
+
+| Question | Steps | Actions | Sufficient | Context tokens |
+|---|---:|---|---|---:|
+| q01 - WebGL support | 1 | answer | True | 266 |
+| q06 - Self links | 1 | answer | True | 820 |
+| q17 - Beta features | 1 | answer | True | 791 |
+| q18 - API deprecation | 1 | answer | True | 585 |
+| 3D + Map mode | 1 | answer | False | 523 |
+| License cost | 3 | search → search → search | False | 1109 |
+
+### 3.3. Single-hop, Multi-hop và Unanswerable
+
+**Single-hop:**
+- Question: q01.
+- Steps: 1.
+- Sufficient: True.
+- API được trả về: GraphNexus.webGLSupport().
+
+**Multi-hop:**
+- Questions: q06, q17, q18.
+- Cả ba câu đều có sufficient=True ngay bước đầu tiên.
+- Chưa quan sát được action follow_links.
+
+**Unanswerable:**
+- Question: Commercial Nexus license cost.
+- Steps: 3.
+- Sufficient: False.
+- Final answer: "The documentation does not cover this."
+
+### 3.4. So sánh Flat RAG và Agentic RAG
+
+Question: q01 - WebGL support.
+
+| Metric | Flat RAG | Agentic RAG |
+|---|---:|---:|
+| LLM calls | TODO | TODO |
+| Cached calls | TODO | TODO |
+| Input tokens | TODO | TODO |
+| Output tokens | TODO | TODO |
+| Context tokens | TODO | 266 |
+| Cost (USD) | TODO | TODO |
+
+### 3.5. Nhận xét và hạn chế
+
+- Multi-hop questions:
+  TODO: Giải thích vì sao retrieval ban đầu đã đủ
+  evidence cho q06, q17 và q18.
+
+- Controller inconsistency:
+  Câu hỏi 3D + Map mode có sufficient=False
+  nhưng action=answer.
+  TODO: Phân tích ảnh hưởng của trường hợp này.
+
+- Abstention:
+  Agent không đưa ra giá license khi tài liệu
+  không cung cấp thông tin tương ứng.
+
+- Follow links:
+  Chưa quan sát được action follow_links
+  trong các lần chạy thực tế.
+
+- Cost and latency:
+  TODO: Nhận xét sau khi có kết quả so sánh
+  Flat RAG và Agentic RAG.
+
 
 ## 4. Compiled wiki
 
