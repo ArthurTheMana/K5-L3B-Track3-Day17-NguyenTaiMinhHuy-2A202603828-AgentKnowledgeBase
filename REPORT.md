@@ -241,13 +241,101 @@ Retrieved wiki topics:
 
 ## 5. Knowledge graph
 
-| Loại node / quan hệ | Số lượng | Lớp |
-|---|---|---|
-| … | … | … |
+### 5.1. Knowledge Graph Build Results
 
-- Tỉ lệ triple bị loại: sai ontology …%, sai evidence …%.
-- 3 triple hữu ích nhất: …
-- 1 triple sai lọt qua bộ lọc, và vì sao lọt: …
+| Metric | Offline | Smoke Test | Full Build |
+|---|---:|---:|---:|
+| Pages | 110 | 10 | 110 |
+| Nodes | 398 | 84 | 1466 |
+| Edges | 1557 | 135 | 4518 |
+| Node types | 4 | 8 | 12 |
+| Relationship types | 6 | 6 | 15 |
+| LLM calls | 0 | 10 | 100 |
+| Input tokens | 0 | 4287 | 134144 |
+| Output tokens | 0 | 3268 | 71872 |
+| LLM seconds | 0 | 56.3 | 1177.3 |
+| Cost USD | 0 | 0.0069 | 0.1687 |
+
+### 5.2. Node Distribution
+
+| Node Type | Count |
+|---|---:|
+| Feature | 327 |
+| Symbol | 266 |
+| Option | 265 |
+| Value | 209 |
+| Page | 110 |
+| Method | 99 |
+| Event | 49 |
+| Library | 49 |
+| Component | 42 |
+| Mode | 28 |
+| Section | 11 |
+| Object | 11 |
+| Total | 1466 |
+
+### 5.3. Relationship Distribution
+
+| Relationship | Count |
+|---|---:|
+| MENTIONED_IN | 1487 |
+| RELATED | 580 |
+| MENTIONS | 434 |
+| MEMBER_OF | 415 |
+| CONFIGURED_BY | 377 |
+| LINKS_TO | 347 |
+| REQUIRES | 214 |
+| PART_OF | 171 |
+| DEFAULT_IS | 149 |
+| IN_SECTION | 110 |
+| NEXT | 95 |
+| ALTERNATIVE_TO | 54 |
+| IGNORES | 54 |
+| INCOMPATIBLE_WITH | 21 |
+| REPLACED_BY | 10 |
+| Total | 4518 |
+
+### 5.4. Graph Layers
+
+| Layer | Edges |
+|---|---:|
+| Deterministic | 1401 |
+| Extracted | 1050 |
+| Derived | 2067 |
+| Total | 4518 |
+
+### 5.5. Validation
+
+- CP5 unit tests: 3 passed, 17 deselected.
+- Full test suite: 16 passed, 4 failed.
+- Remaining failed tests belong to Part 6 and Part 7.
+- Offline graph build: successful.
+- LLM smoke test: successful.
+- Full knowledge graph build: successful.
+- Corpus coverage: 110/110 pages.
+- Generated artifacts:
+  - out/graph.json
+  - out/graph.graphml
+
+### 5.6. Cost and Cache
+
+- Smoke test cost: 0.0069 USD.
+- Full build cost: 0.1687 USD.
+- Total reported CP5 build cost: 0.1756 USD.
+- Total LLM calls: 110.
+- The full build reused extraction results
+  from the first 10 pages.
+- Only the remaining 100 pages required
+  additional extraction calls.
+
+### 5.7. Limitations and Analysis
+
+- TODO: Inspect representative extracted triples
+  and verify their evidence against source pages.
+- TODO: Explain how the extracted and derived
+  layers support multi-hop retrieval.
+- Stretch SIMILAR_TO relationships not implemented.
+- GraphRAG evaluation will be conducted in Part 6.
 
 ## 6. GraphRAG
 
