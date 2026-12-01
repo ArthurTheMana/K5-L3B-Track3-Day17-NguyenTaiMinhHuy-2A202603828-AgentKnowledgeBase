@@ -339,9 +339,86 @@ Retrieved wiki topics:
 
 ## 6. GraphRAG
 
-- q11: trang nào lọt vào subgraph? So với top-6 của flat: …
-- Bỏ hub cut-off thì sao (số node, chất lượng câu trả lời): …
+### 6.1. GraphRAG Implementation
 
+- Seed selection: entity matching and BM25 page retrieval.
+- Graph expansion: Breadth-First Search (BFS).
+- Traversal direction: incoming and outgoing edges.
+- Hop limit and hub cut-off applied.
+- Structural relationship filtering applied.
+- Evidence: graph facts and source passages.
+- Hybrid RAG: graph evidence combined with flat retrieval.
+
+### 6.2. Unit Test Results
+
+- CP6 unit tests: 2 passed, 18 deselected.
+- Full test suite: 18 passed, 2 failed.
+- The remaining two tests belong to Part 7.
+
+### 6.3. Offline Graph Queries
+
+| Query | Result |
+|---|---|
+| map mode | Successful |
+| Chart.layout | Successful |
+
+Representative relationships:
+
+- map mode -[INCOMPATIBLE_WITH]-> view3d
+- map mode -[REQUIRES]-> Leaflet
+- map mode -[PART_OF]-> Nexus
+- Chart.layout -[CONFIGURED_BY]-> LayoutOptions
+- Chart.layout -[REQUIRES]-> Chart instance
+
+### 6.4. GraphRAG and Hybrid RAG Evaluation
+
+| Metric | Graph 3D | Hybrid 3D | Graph q06 | Hybrid q06 |
+|---|---:|---:|---:|---:|
+| Seeds | 6 | 6 | 9 | 9 |
+| Subgraph nodes | 301 | 301 | 233 | 233 |
+| Subgraph edges | 603 | 603 | 430 | 430 |
+| Retrieved pages | 6 | 6 | 6 | 7 |
+| Answer generated | Yes | Yes | Yes | Yes |
+| Source citations | Yes | Yes | Yes | Yes |
+
+### 6.5. Question Answering Results
+
+Question 1: Can I use the 3D view together with map mode?
+
+- GraphRAG: No. Map mode is always 2D.
+- Hybrid RAG: No. The view3d option is ignored in map mode.
+- Source: graph-nexus-features-3d-view.
+
+Question 2 (q06): Do self links affect PageRank or degree scores?
+
+- GraphRAG: No.
+- Hybrid RAG: No.
+- Both systems retrieved the self-links documentation.
+- Hybrid RAG additionally retrieved:
+  graph-nexus-features-graph-centrality.
+
+### 6.6. Comparison
+
+| System | 3D and Map Mode |
+|---|---|
+| Agentic RAG | Answer generated, sufficient=False |
+| Compiled Wiki | Answer generated |
+| GraphRAG | Detailed answer with citations |
+| Hybrid RAG | Direct answer with citations |
+
+### 6.7. Limitations and Analysis
+
+- Entity aliases observed: Leaflet and Leaflet.js.
+- Some extracted relations require manual semantic validation.
+- Broad entity seeds observed: view, mode, chart, links.
+- Evaluation sample: two questions and four answer runs.
+- Full benchmark accuracy has not yet been measured.
+
+- TODO: Explain how additional flat retrieval
+  affects Hybrid RAG evidence coverage.
+
+- TODO: Discuss the trade-off between subgraph
+  size, context quality and retrieval noise.
 ## 7. Benchmark
 
 Dán bảng chính từ `out/benchmark.md`:
