@@ -46,8 +46,99 @@ def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
       * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
     """
     # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+        # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
 
+    out = []
+    path = []
+    buffer = []
+    in_code = False
+    title = page["title"]
+
+    def flush():
+        body = "\n".join(buffer).strip()
+
+        if not body:
+            buffer.clear()
+            return
+
+        breadcrumb = " > ".join(
+            [title] + [t for _, t in path]
+        )
+
+        paragraphs = []
+        paragraph_lines = []
+        inside_fence = False
+
+        for line in body.splitlines():
+            if _FENCE.match(line):
+                inside_fence = not inside_fence
+
+            if not line.strip() and not inside_fence:
+                if paragraph_lines:
+                    paragraphs.append(
+                        "\n".join(paragraph_lines)
+                    )
+                    paragraph_lines.clear()
+            else:
+                paragraph_lines.append(line)
+
+        if paragraph_lines:
+            paragraphs.append("\n".join(paragraph_lines))
+
+        pieces = []
+        current = ""
+
+        for paragraph in paragraphs:
+            candidate = (
+                current + "\n\n" + paragraph
+                if current else paragraph
+            )
+
+            if current and len(candidate) > max_chars:
+                pieces.append(current)
+                current = paragraph
+            else:
+                current = candidate
+
+        if current:
+            pieces.append(current)
+
+        for piece in pieces:
+            out.append(
+                _chunk(
+                    page,
+                    len(out),
+                    breadcrumb,
+                    breadcrumb + "\n\n" + piece
+                )
+            )
+
+        buffer.clear()
+
+    for line in page["markdown"].splitlines():
+        if _FENCE.match(line):
+            in_code = not in_code
+            buffer.append(line)
+            continue
+
+        heading = _HEADING.match(line) if not in_code else None
+
+        if heading:
+            flush()
+
+            level = len(heading.group(1))
+            text = heading.group(2).strip()
+
+            while path and path[-1][0] >= level:
+                path.pop()
+
+            if level > 1:
+                path.append((level, text))
+        else:
+            buffer.append(line)
+
+    flush()
+    return out
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
     return {"id": f"{page['slug']}#{i}", "slug": page["slug"], "title": page["title"],

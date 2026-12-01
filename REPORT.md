@@ -58,9 +58,24 @@ Nhận xét (2–4 câu): Corpus có 16 cặp tài liệu gần trùng lặp, đ
 
 ## 2. Chunking, BM25, flat RAG
 
-| Câu hỏi | Gold page | `fixed` top-6 có gold? | `heading` top-6 có gold? |
+| Metric | Fixed | Heading |
+|---|---:|---:|
+| Số chunks | 499 | 808 |
+| Median (chars) | 1200 | 386 |
+| Max (chars) | 1200 | 3578 |
+
+| Câu hỏi | Gold page | Fixed top-6 | Heading top-6 |
 |---|---|---|---|
-| … | … | … | … |
+| q01 | graph-nexus-integrations-webgl | Có | Có |
+| q02 | graph-nexus-integrations-webgl | Có | Có |
+| q03 | graph-nexus-basics-layout-basics | Có | Có |
+| q04 | graph-nexus-basics-combos, graph-nexus-basics-layout-basics | Có | Có |
+| q05 | graph-nexus-features-self-links | Có | Có |
+
+Hit@6: Fixed 5/5 (100%), Heading 5/5 (100%).
+
+CP2 unit tests: 4 passed.
+Full test suite: 8 passed, 12 failed (remaining TODOs).
 
 Vì sao breadcrumb và tokenizer tách `camelCase` giúp BM25?
 
